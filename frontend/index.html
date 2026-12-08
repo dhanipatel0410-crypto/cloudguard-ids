@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CloudGuard IDS — Terminal NOC</title>
+  <meta name="description" content="Cloud-based intrusion detection and threat monitoring SOC dashboard with MITRE ATT&CK rules, behavioral sliding-window detection, EC2 Security Group auto-blocking, and an Attack Simulator." />
+  <meta property="og:title" content="CloudGuard IDS — Terminal NOC" />
+  <meta property="og:description" content="Cloud-based intrusion detection and threat monitoring SOC dashboard with MITRE ATT&CK rules, behavioral sliding-window detection, EC2 Security Group auto-blocking, and an Attack Simulator." />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="shield">[IDS::NOC]</span>
+      <div>
+        <div class="brand-title">CLOUDGUARD_IDS // TERMINAL NOC</div>
+        <div class="brand-sub">root@cloudwatch-ec2:~# real-time intrusion &amp; threat monitor</div>
+      </div>
+    </div>
+
+    <div class="header-right">
+      <span class="pill pill-info" id="ec2Badge">EC2: loading...</span>
+      <span class="pill" id="alarmBadge">ALARM: OK</span>
+      <button class="btn btn-outline btn-sm" id="autoPollBtn" onclick="soc.toggleAutoPoll()">POLL: 5s ON</button>
+      <button class="btn btn-outline btn-sm" onclick="soc.refresh()">SYNC NOW</button>
+      <button class="btn btn-danger btn-sm" onclick="soc.resetDemo()">RESET DEMO</button>
+    </div>
+  </header>
+
+  <div class="noc-shell">
+    <!-- LEFT NOC COMMAND SIDEBAR -->
+    <aside class="sidebar">
+      <div class="side-block">
+        <div class="side-title">NODE TELEMETRY</div>
+        <div class="side-kv"><span>STATUS</span><strong class="txt-green">ONLINE</strong></div>
+        <div class="side-kv"><span>LAST SYNC</span><strong id="lastSyncTime">--:--:--</strong></div>
+        <div class="side-kv"><span>REGION</span><strong>ap-south-1</strong></div>
+      </div>
+
+      <div class="side-block">
+        <div class="side-title">CLOUDWATCH LOG GROUPS</div>
+        <div id="logGroupSidebar" class="stack-sm"></div>
+      </div>
+
+      <div class="side-block">
+        <div class="side-title">QUICK NAV</div>
+        <nav class="side-nav">
+          <a href="#sec-sim" class="side-link">&gt; Attack Simulator</a>
+          <a href="#sec-kpis" class="side-link">&gt; Metrics &amp; Timeline</a>
+          <a href="#sec-alerts" class="side-link">&gt; Alerts Triage</a>
+          <a href="#sec-logs" class="side-link">&gt; Log Inspector &amp; SNS</a>
+        </nav>
+      </div>
+
+      <div class="side-block">
+        <div class="side-title">EXPORT REPORTS</div>
+        <div class="stack-sm">
+          <button class="btn btn-outline btn-sm" onclick="soc.exportAlertsCsv()">Export Alerts (.CSV)</button>
+          <button class="btn btn-outline btn-sm" onclick="soc.exportLogsJson()">Export Logs (.JSON)</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN FULL-WIDTH WORKSPACE -->
+    <main class="workspace">
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- ATTACK SIMULATOR & LIVE INGEST -->
+      <section id="sec-sim" class="card sim-bar">
+        <div class="sim-top">
+          <div>
+            <h2 class="card-title" style="margin:0">ATTACK_SIMULATOR_CONSOLE (EC2 &rarr; CLOUDWATCH)</h2>
+            <p class="muted" style="margin:4px 0 0; font-size:12px">Launch simulated intrusion scenarios or inject a raw log line to test Python rules, CloudWatch Alarms, SNS, and EC2 SG blocking.</p>
+          </div>
+          <div class="sim-buttons">
+            <button class="btn btn-success btn-sm" onclick="soc.simulate('normal')">+ Normal Traffic</button>
+            <button class="btn btn-warn btn-sm" onclick="soc.simulate('ssh_bruteforce')">! SSH Brute-Force</button>
+            <button class="btn btn-danger btn-sm" onclick="soc.simulate('sqli_xss')">! SQLi / XSS / LFI</button>
+            <button class="btn btn-warn btn-sm" onclick="soc.simulate('port_scan')">! Port Scan Burst</button>
+            <button class="btn btn-danger btn-sm" onclick="soc.simulate('iam_escalation')">! IAM Escalation</button>
+          </div>
+        </div>
+
+        <form class="ingest-form" onsubmit="soc.ingestCustom(event)">
+          <select id="customLogGroup" class="input select-sm">
+            <option value="/ec2/prod/nginx-access.log">/ec2/prod/nginx-access.log</option>
+            <option value="/ec2/prod/auth.log">/ec2/prod/auth.log</option>
+            <option value="/aws/cloudtrail/security">/aws/cloudtrail/security</option>
+          </select>
+          <input id="customLogMsg" class="input" required placeholder="root@ec2:~# paste raw log line, e.g.: 203.0.113.45 GET /login?id=1 UNION SELECT password FROM users" />
+          <button class="btn btn-primary btn-sm" type="submit">INGEST LOG</button>
+        </form>
+      </section>
+
+      <!-- KPI STRIP -->
+      <section id="sec-kpis" class="kpi-grid"></section>
+
+      <!-- 3-COLUMN ANALYTICS & RESPONSE GRID -->
+      <section class="three-col">
+        <div class="card">
+          <h3 class="card-title">LIVE ACTIVITY PULSE (NORMAL VS THREAT)</h3>
+          <div id="pulseChart" class="pulse-wrap"></div>
+          <div class="severity-mini" id="severityBars"></div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">TOP THREAT SOURCE IPs</h3>
+          <div id="topAttackers" class="stack"></div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">EC2 SECURITY GROUP BLOCKLIST</h3>
+          <form class="inline-form mb-12" onsubmit="soc.manualBlock(event)">
+            <input id="blockIpInput" class="input" required placeholder="IP e.g. 192.0.2.55" style="flex:1" />
+            <button class="btn btn-danger btn-sm" type="submit">BLOCK</button>
+          </form>
+          <div id="blocklistPanel" class="stack scroll-box-sm"></div>
+        </div>
+      </section>
+
+      <!-- FULL-WIDTH INTRUSION ALERTS TRIAGE -->
+      <section id="sec-alerts" class="card">
+        <div class="flex-between mb-12">
+          <h3 class="card-title" style="margin:0">INTRUSION ALERTS &amp; INCIDENT TRIAGE</h3>
+          <div class="filters">
+            <select id="alertStatusFilter" class="input select-xs" onchange="soc.refresh()">
+              <option value="all">STATUS: ALL</option>
+              <option value="OPEN">STATUS: OPEN</option>
+              <option value="ACKNOWLEDGED">STATUS: ACK</option>
+              <option value="RESOLVED">STATUS: RESOLVED</option>
+            </select>
+            <select id="alertSeverityFilter" class="input select-xs" onchange="soc.refresh()">
+              <option value="all">SEVERITY: ALL</option>
+              <option value="CRITICAL">CRITICAL</option>
+              <option value="HIGH">HIGH</option>
+              <option value="MEDIUM">MEDIUM</option>
+            </select>
+            <button class="btn btn-success btn-sm" onclick="soc.resolveAllAlerts()">RESOLVE ALL</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Alert ID</th>
+                <th>Severity</th>
+                <th>Threat / Rule</th>
+                <th>MITRE</th>
+                <th>Source IP</th>
+                <th>Evidence</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="alertsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- SPLIT LOG INSPECTOR + SNS NOTIFICATIONS -->
+      <section id="sec-logs" class="split-bottom">
+        <div class="card">
+          <div class="flex-between mb-12">
+            <h3 class="card-title" style="margin:0">CLOUDWATCH LOG STREAM INSPECTOR</h3>
+            <div class="filters">
+              <select id="logGroupFilter" class="input select-sm" onchange="soc.refresh()">
+                <option value="all">ALL LOG GROUPS</option>
+                <option value="/ec2/prod/auth.log">/ec2/prod/auth.log</option>
+                <option value="/ec2/prod/nginx-access.log">/ec2/prod/nginx-access.log</option>
+                <option value="/aws/cloudtrail/security">/aws/cloudtrail/security</option>
+              </select>
+              <input id="logSearch" class="input select-sm" type="search" placeholder="grep IP / payload / status..." oninput="soc.refresh()" />
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table mono-table">
+              <thead>
+                <tr>
+                  <th>Time (UTC)</th>
+                  <th>Log Group</th>
+                  <th>Source IP</th>
+                  <th>Class</th>
+                  <th>Raw Log Line</th>
+                </tr>
+              </thead>
+              <tbody id="logsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">AWS SNS ALERT DISPATCHES</h3>
+          <div id="snsPanel" class="stack scroll-box-md"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- INCIDENT INSPECTOR MODAL -->
+  <div id="alertModal" class="modal hidden" onclick="if(event.target === this) soc.closeAlertModal()">
+    <div class="modal-card">
+      <div class="flex-between mb-12">
+        <h3 class="card-title" style="margin:0" id="modalTitle">INCIDENT DETAILS</h3>
+        <button class="btn btn-outline btn-sm" onclick="soc.closeAlertModal()">CLOSE [ESC]</button>
+      </div>
+      <div id="modalBody" class="stack"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

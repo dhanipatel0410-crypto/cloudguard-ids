@@ -1,0 +1,5 @@
+{
+  "name": "CloudGuard IDS — Terminal NOC",
+  "description": "Cloud-based intrusion detection and threat monitoring SOC dashboard with MITRE ATT&CK rules, behavioral sliding-window detection, EC2 Security Group auto-blocking, and an Attack Simulator.",
+  "requestFramePermissions": []
+}

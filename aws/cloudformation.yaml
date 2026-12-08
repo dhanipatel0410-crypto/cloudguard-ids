@@ -1,0 +1,111 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  CloudGuard IDS - AWS Cloud-Based Intrusion Detection & Threat Monitoring System
+  (EC2 + CloudWatch Logs + Metric Filters + CloudWatch Alarms + SNS)
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Email address to receive CloudWatch/SNS intrusion notifications
+    Default: soc-alerts@example.com
+
+Resources:
+  # ---- CloudWatch Log Groups ----
+  SshAuthLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /ec2/prod/auth.log
+      RetentionInDays: 14
+
+  NginxAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /ec2/prod/nginx-access.log
+      RetentionInDays: 14
+
+  # ---- SNS Alert Topic ----
+  ThreatAlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: CloudGuardThreatAlerts
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+
+  # ---- CloudWatch Metric Filter & Alarm for SSH Brute Force ----
+  SshFailureMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SshAuthLogGroup
+      FilterPattern: '"Failed password"'
+      MetricTransformations:
+        - MetricNamespace: CloudGuard/IDS
+          MetricName: FailedSSHLogins
+          MetricValue: "1"
+          DefaultValue: 0
+
+  SshBruteForceAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: CloudGuard-SSH-BruteForce-Alarm
+      AlarmDescription: Triggers when >= 5 failed SSH login attempts occur within 60 seconds
+      Namespace: CloudGuard/IDS
+      MetricName: FailedSSHLogins
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref ThreatAlertTopic
+
+  # ---- Least-Privilege IAM Role for EC2 Monitoring Instance ----
+  Ec2IdsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloudGuardEC2MonitoringPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:PutLogEvents
+                  - logs:DescribeLogStreams
+                  - logs:CreateLogStream
+                Resource:
+                  - !GetAtt SshAuthLogGroup.Arn
+                  - !GetAtt NginxAccessLogGroup.Arn
+              - Effect: Allow
+                Action:
+                  - cloudwatch:PutMetricData
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref ThreatAlertTopic
+
+  Ec2IdsInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref Ec2IdsRole
+
+Outputs:
+  SnsTopicArn:
+    Description: SNS Topic ARN for CloudGuard IDS Alerts
+    Value: !Ref ThreatAlertTopic
+  SshLogGroup:
+    Description: CloudWatch Log Group for EC2 SSH logs
+    Value: !Ref SshAuthLogGroup
+  NginxLogGroup:
+    Description: CloudWatch Log Group for EC2 Nginx logs
+    Value: !Ref NginxAccessLogGroup
